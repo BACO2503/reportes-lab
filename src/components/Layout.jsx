@@ -1,22 +1,13 @@
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet } from 'react-router-dom'
+import { useAuth } from '../context/auth.js'
 import { IconoLista, IconoNuevo, IconoReporte, IconoSalir } from './Iconos.jsx'
 
 // Marco común de las pantallas: encabezado arriba y, para el docente,
 // barra de navegación abajo.
-// Paso 4: el nombre y el rol saldrán de la sesión iniciada (AuthContext).
 export default function Layout() {
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
-
-  // Temporal (Paso 3): la barra del docente se muestra en sus pantallas.
-  // En el Paso 4 se decidirá por el rol del usuario.
-  const esPantallaDocente = pathname === '/nueva' || pathname === '/mis-reportes'
-  const nombreUsuario = 'Usuario de prueba'
-
-  const cerrarSesion = () => {
-    // Paso 4: aquí se cerrará la sesión de Supabase.
-    navigate('/login')
-  }
+  const { perfil, cerrarSesion } = useAuth()
+  const esDocente = perfil?.rol === 'docente'
+  const textoRol = perfil?.rol === 'encargado' ? 'Encargado' : 'Docente'
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -24,8 +15,10 @@ export default function Layout() {
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <IconoReporte className="size-7 shrink-0" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-base font-semibold leading-tight">Reportes de Laboratorio</p>
-            <p className="truncate text-xs text-marca-100">{nombreUsuario}</p>
+            <p className="truncate text-base leading-tight font-semibold">Reportes de Laboratorio</p>
+            <p className="truncate text-xs text-marca-100">
+              {perfil?.nombre} · {textoRol}
+            </p>
           </div>
           <button
             type="button"
@@ -39,11 +32,11 @@ export default function Layout() {
         </div>
       </header>
 
-      <main className={`mx-auto w-full max-w-3xl flex-1 px-4 py-6 ${esPantallaDocente ? 'pb-28' : ''}`}>
+      <main className={`mx-auto w-full max-w-3xl flex-1 px-4 py-6 ${esDocente ? 'pb-28' : ''}`}>
         <Outlet />
       </main>
 
-      {esPantallaDocente && (
+      {esDocente && (
         <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
           <div className="mx-auto grid max-w-3xl grid-cols-2">
             <BotonNav to="/nueva" texto="Nuevo reporte" Icono={IconoNuevo} />

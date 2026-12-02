@@ -1,13 +1,35 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Navigate } from 'react-router-dom'
+import Cargando from '../components/Cargando.jsx'
 import { IconoReporte } from '../components/Iconos.jsx'
+import { rutaInicial, useAuth } from '../context/auth.js'
 import { configuracionCompleta, SUPABASE_KEY, SUPABASE_URL } from '../lib/supabase.js'
 
-// Paso 3: pantalla provisional. Revisa que la app pueda hablar con Supabase
-// y deja enlaces temporales para ver las demás pantallas.
-// Paso 4: aquí va el formulario de inicio de sesión.
 export default function Login() {
-  const estado = useEstadoConexion()
+  const { sesion, perfil, cargando, iniciarSesion } = useAuth()
+  const conexion = useEstadoConexion()
+  const [correo, setCorreo] = useState('')
+  const [contrasena, setContrasena] = useState('')
+  const [verContrasena, setVerContrasena] = useState(false)
+  const [enviando, setEnviando] = useState(false)
+  const [error, setError] = useState(null)
+
+  // Si ya hay sesión, ir directo a la pantalla de su rol.
+  if (sesion && perfil) return <Navigate to={rutaInicial(perfil.rol)} replace />
+  if (sesion && cargando) return <Cargando texto="Entrando…" />
+  // Entró pero su perfil no se pudo cargar: la ruta protegida muestra el aviso.
+  if (sesion) return <Navigate to="/nueva" replace />
+
+  const enviar = async (e) => {
+    e.preventDefault()
+    if (enviando) return
+    setError(null)
+    setEnviando(true)
+    const mensaje = await iniciarSesion(correo, contrasena)
+    setEnviando(false)
+    if (mensaje) setError(mensaje)
+    // Si entró bien, el cambio de sesión redirige solo.
+  }
 
   return (
     <div className="flex min-h-dvh items-center justify-center bg-marca-700 px-4 py-10">
@@ -20,39 +42,66 @@ export default function Login() {
           <p className="mt-1 text-sm text-slate-600">Laboratorios de cómputo CC1 a CC4</p>
         </div>
 
-        <MensajeConexion estado={estado} />
+        <MensajeConexion estado={conexion} />
 
-        <p className="mt-6 rounded-lg bg-marca-50 px-3 py-2 text-center text-sm font-medium text-marca-700">
-          El inicio de sesión se programa en el Paso 4
-        </p>
+        <form onSubmit={enviar} className="mt-6 space-y-4" noValidate>
+          <div>
+            <label htmlFor="correo" className="block text-sm font-medium text-slate-700">
+              Correo
+            </label>
+            <input
+              id="correo"
+              type="email"
+              inputMode="email"
+              autoComplete="username"
+              required
+              value={correo}
+              onChange={(e) => setCorreo(e.target.value)}
+              className="mt-1 block w-full rounded-xl border border-slate-300 px-4 py-3 text-base outline-none focus:border-marca-500 focus:ring-2 focus:ring-marca-100"
+              placeholder="nombre@correo.com"
+            />
+          </div>
 
-        {/* TEMPORAL: se quita en el Paso 4 */}
-        <div className="mt-6 border-t border-slate-200 pt-4">
-          <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-            Vista previa de pantallas (temporal)
-          </p>
-          <ul className="mt-2 grid grid-cols-2 gap-2 text-sm">
-            <EnlacePrevio to="/nueva" texto="Nuevo reporte" />
-            <EnlacePrevio to="/mis-reportes" texto="Mis reportes" />
-            <EnlacePrevio to="/panel" texto="Panel" />
-            <EnlacePrevio to="/incidencia/1" texto="Detalle #1" />
-          </ul>
-        </div>
+          <div>
+            <label htmlFor="contrasena" className="block text-sm font-medium text-slate-700">
+              Contraseña
+            </label>
+            <div className="relative mt-1">
+              <input
+                id="contrasena"
+                type={verContrasena ? 'text' : 'password'}
+                autoComplete="current-password"
+                required
+                value={contrasena}
+                onChange={(e) => setContrasena(e.target.value)}
+                className="block w-full rounded-xl border border-slate-300 py-3 pr-20 pl-4 text-base outline-none focus:border-marca-500 focus:ring-2 focus:ring-marca-100"
+              />
+              <button
+                type="button"
+                onClick={() => setVerContrasena((v) => !v)}
+                className="absolute inset-y-0 right-0 px-4 text-sm font-medium text-marca-700"
+              >
+                {verContrasena ? 'Ocultar' : 'Ver'}
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-200">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={enviando || !correo || !contrasena}
+            className="w-full rounded-xl bg-marca-700 py-3 text-base font-semibold text-white hover:bg-marca-800 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {enviando ? 'Entrando…' : 'Entrar'}
+          </button>
+        </form>
       </div>
     </div>
-  )
-}
-
-function EnlacePrevio({ to, texto }) {
-  return (
-    <li>
-      <Link
-        to={to}
-        className="block rounded-lg border border-slate-200 px-3 py-2 text-center hover:border-marca-500 hover:text-marca-700"
-      >
-        {texto}
-      </Link>
-    </li>
   )
 }
 
@@ -74,13 +123,16 @@ function useEstadoConexion() {
   return estado
 }
 
+// Solo se muestra cuando hay un problema de conexión.
 function MensajeConexion({ estado }) {
   const mensajes = {
-    'sin-configurar': ['bg-red-50 text-red-800 ring-red-200', 'Falta configurar .env.local con la URL y la llave de Supabase.'],
-    revisando: ['bg-slate-50 text-slate-700 ring-slate-200', 'Revisando la conexión con Supabase…'],
-    ok: ['bg-emerald-50 text-emerald-800 ring-emerald-200', 'Conexión con Supabase correcta.'],
-    error: ['bg-red-50 text-red-800 ring-red-200', 'Supabase no respondió. Revisen la URL y la llave en .env.local.'],
+    'sin-configurar': 'Falta configurar .env.local con la URL y la llave de Supabase.',
+    error: 'No hay conexión con el servidor. Revisa tu internet o la configuración.',
   }
-  const [clases, texto] = mensajes[estado]
-  return <p className={`mt-6 rounded-lg px-3 py-2 text-center text-sm ring-1 ${clases}`}>{texto}</p>
+  if (!mensajes[estado]) return null
+  return (
+    <p className="mt-6 rounded-lg bg-red-50 px-3 py-2 text-center text-sm text-red-800 ring-1 ring-red-200">
+      {mensajes[estado]}
+    </p>
+  )
 }
