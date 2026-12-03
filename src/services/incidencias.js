@@ -189,3 +189,54 @@ export async function contarPendientes() {
   if (error) throw new Error(mensajeDeError(error, 'No se pudo contar las pendientes.'))
   return count ?? 0
 }
+
+// Una incidencia con todos sus datos y las URLs de todas sus fotos.
+// Devuelve null si no existe o si el usuario no tiene permiso de verla.
+export async function obtenerIncidencia(id) {
+  const { data, error } = await supabase
+    .from('incidencias')
+    .select(
+      'id, creada_en, etiquetas, observacion, estado, atendida_en, laboratorios(nombre), ' +
+        'docente:perfiles!incidencias_docente_id_fkey(nombre), ' +
+        'atendio:perfiles!incidencias_atendida_por_fkey(nombre), fotos(ruta)',
+    )
+    .eq('id', id)
+    .maybeSingle()
+  if (error) throw new Error(mensajeDeError(error, 'No se pudo cargar la incidencia.'))
+  if (!data) return null
+
+  const rutas = [...(data.fotos ?? [])].map((f) => f.ruta).sort()
+  let fotos = []
+  if (rutas.length) {
+    const { data: firmadas } = await supabase.storage.from(BUCKET).createSignedUrls(rutas, 3600)
+    const porRuta = Object.fromEntries((firmadas ?? []).map((f) => [f.path, f.signedUrl]))
+    fotos = rutas.map((ruta) => ({ ruta, url: porRuta[ruta] ?? null }))
+  }
+  return {
+    ...data,
+    laboratorio: data.laboratorios?.nombre ?? '—',
+    docente: data.docente?.nombre ?? 'Docente',
+    atendio: data.atendio?.nombre ?? null,
+    fotos,
+  }
+}
+
+// Marca una incidencia pendiente como atendida por el usuario actual.
+// Solo el encargado tiene permiso (lo controla la base de datos).
+export async function marcarAtendida(id) {
+  const { data: sesion } = await supabase.auth.getSession()
+  const usuarioId = sesion.session?.user?.id
+  if (!usuarioId) throw new Error('Tu sesión terminó. Vuelve a iniciar sesión.')
+
+  const { data, error } = await supabase
+    .from('incidencias')
+    .update({ estado: 'atendida', atendida_en: new Date().toISOString(), atendida_por: usuarioId })
+    .eq('id', id)
+    .eq('estado', 'pendiente')
+    .select('id')
+    .maybeSingle()
+  if (error) throw new Error(mensajeDeError(error, 'No se pudo marcar como atendida.'))
+  // Si no cambió ninguna fila, alguien más ya la había atendido o no hay permiso:
+  // la pantalla vuelve a cargarla para mostrar su estado real.
+  return Boolean(data)
+}
