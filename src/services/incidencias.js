@@ -113,3 +113,41 @@ function mensajeDeError(error, porDefecto) {
   }
   return porDefecto
 }
+
+// Incidencias del docente que inició sesión, de la más reciente a la más antigua.
+// Cada una trae el nombre del laboratorio y la URL de su primera foto.
+export async function listarMisIncidencias() {
+  const { data: sesion } = await supabase.auth.getSession()
+  const docenteId = sesion.session?.user?.id
+  if (!docenteId) throw new Error('Tu sesión terminó. Vuelve a iniciar sesión.')
+
+  const { data, error } = await supabase
+    .from('incidencias')
+    .select('id, creada_en, etiquetas, observacion, estado, atendida_en, laboratorios(nombre), fotos(ruta)')
+    .eq('docente_id', docenteId)
+    .order('creada_en', { ascending: false })
+    .limit(50)
+  if (error) throw new Error(mensajeDeError(error, 'No se pudieron cargar tus reportes.'))
+
+  return agregarMiniaturas(data)
+}
+
+// Agrega a cada incidencia: laboratorio (texto), totalFotos y miniatura (URL firmada
+// de su primera foto). Pide todas las URLs en una sola llamada.
+async function agregarMiniaturas(incidencias) {
+  const primeras = incidencias.map((i) => [...(i.fotos ?? [])].map((f) => f.ruta).sort()[0]).filter(Boolean)
+  const urls = {}
+  if (primeras.length) {
+    const { data } = await supabase.storage.from(BUCKET).createSignedUrls(primeras, 3600)
+    for (const item of data ?? []) if (item.signedUrl) urls[item.path] = item.signedUrl
+  }
+  return incidencias.map((i) => {
+    const rutas = [...(i.fotos ?? [])].map((f) => f.ruta).sort()
+    return {
+      ...i,
+      laboratorio: i.laboratorios?.nombre ?? '—',
+      totalFotos: rutas.length,
+      miniatura: urls[rutas[0]] ?? null,
+    }
+  })
+}
