@@ -151,3 +151,41 @@ async function agregarMiniaturas(incidencias) {
     }
   })
 }
+
+export const POR_PAGINA = 20
+
+// Todas las incidencias (solo el encargado puede verlas todas, por los permisos
+// de la base de datos), con filtros opcionales y de la más reciente a la más antigua.
+// Devuelve { lista, hayMas }. "hasta" es cuántas filas traer desde el inicio.
+export async function listarIncidencias({ laboratorioId, etiqueta, estado, hasta = POR_PAGINA }) {
+  let consulta = supabase
+    .from('incidencias')
+    .select(
+      'id, creada_en, etiquetas, observacion, estado, atendida_en, laboratorios(nombre), ' +
+        'docente:perfiles!incidencias_docente_id_fkey(nombre), fotos(ruta)',
+    )
+  if (laboratorioId) consulta = consulta.eq('laboratorio_id', laboratorioId)
+  if (etiqueta) consulta = consulta.contains('etiquetas', [etiqueta])
+  if (estado) consulta = consulta.eq('estado', estado)
+
+  // Se pide una fila de más para saber si hay otra página.
+  const { data, error } = await consulta.order('creada_en', { ascending: false }).range(0, hasta)
+  if (error) throw new Error(mensajeDeError(error, 'No se pudieron cargar las incidencias.'))
+
+  const hayMas = data.length > hasta
+  const lista = await agregarMiniaturas(hayMas ? data.slice(0, hasta) : data)
+  return {
+    lista: lista.map((i) => ({ ...i, docente: i.docente?.nombre ?? 'Docente' })),
+    hayMas,
+  }
+}
+
+// Número de incidencias pendientes (de todos los laboratorios).
+export async function contarPendientes() {
+  const { count, error } = await supabase
+    .from('incidencias')
+    .select('id', { count: 'exact', head: true })
+    .eq('estado', 'pendiente')
+  if (error) throw new Error(mensajeDeError(error, 'No se pudo contar las pendientes.'))
+  return count ?? 0
+}
