@@ -1,0 +1,115 @@
+import imageCompression from 'browser-image-compression'
+import { supabase } from '../lib/supabase.js'
+
+const BUCKET = 'evidencias'
+
+// Lista de laboratorios ordenada por nombre.
+export async function obtenerLaboratorios() {
+  const { data, error } = await supabase.from('laboratorios').select('id, nombre').order('nombre')
+  if (error) throw new Error('No se pudieron cargar los laboratorios.')
+  return data
+}
+
+// Reduce una foto a máximo 1280 px y ~0.5 MB, en formato JPG.
+async function comprimir(archivo) {
+  if (!archivo.type.startsWith('image/')) {
+    throw new Error(`"${archivo.name}" no es una imagen.`)
+  }
+  try {
+    return await imageCompression(archivo, {
+      maxWidthOrHeight: 1280,
+      maxSizeMB: 0.5,
+      fileType: 'image/jpeg',
+      initialQuality: 0.8,
+      useWebWorker: true,
+    })
+  } catch {
+    throw new Error(`No se pudo procesar la foto "${archivo.name}". Prueba con otra imagen.`)
+  }
+}
+
+/**
+ * Crea una incidencia con sus fotos.
+ *  1. Comprime las fotos (antes de guardar nada).
+ *  2. Guarda la incidencia y obtiene su número (id).
+ *  3. Sube cada foto a evidencias/{docente}/{incidencia}/{n}.jpg
+ *  4. Registra las fotos en la tabla fotos.
+ * Si algo falla después del paso 2, borra lo que alcanzó a guardar para no
+ * dejar reportes incompletos, y lanza un error con un mensaje en español.
+ *
+ * onProgreso({ fase, actual, total }) avisa el avance:
+ *   fase = 'comprimiendo' | 'subiendo' | 'guardando'
+ */
+export async function crearIncidencia({ laboratorioId, etiquetas, observacion, archivos }, onProgreso = () => {}) {
+  const total = archivos.length
+
+  // 1. Comprimir
+  const comprimidas = []
+  for (let i = 0; i < total; i++) {
+    onProgreso({ fase: 'comprimiendo', actual: i + 1, total })
+    comprimidas.push(await comprimir(archivos[i]))
+  }
+
+  const { data: sesion } = await supabase.auth.getSession()
+  const docenteId = sesion.session?.user?.id
+  if (!docenteId) throw new Error('Tu sesión terminó. Vuelve a iniciar sesión.')
+
+  // 2. Guardar la incidencia
+  onProgreso({ fase: 'guardando', actual: 0, total })
+  const { data: incidencia, error: errorIncidencia } = await supabase
+    .from('incidencias')
+    .insert({
+      laboratorio_id: laboratorioId,
+      etiquetas,
+      observacion: observacion.trim() || null,
+    })
+    .select('id')
+    .single()
+  if (errorIncidencia) throw new Error(mensajeDeError(errorIncidencia, 'No se pudo guardar el reporte.'))
+
+  const subidas = []
+  try {
+    // 3. Subir fotos
+    for (let i = 0; i < total; i++) {
+      onProgreso({ fase: 'subiendo', actual: i + 1, total })
+      const ruta = `${docenteId}/${incidencia.id}/${i + 1}.jpg`
+      const { error } = await supabase.storage
+        .from(BUCKET)
+        .upload(ruta, comprimidas[i], { contentType: 'image/jpeg', upsert: false })
+      if (error) throw new Error(mensajeDeError(error, `No se pudo subir la foto ${i + 1}.`))
+      subidas.push(ruta)
+    }
+
+    // 4. Registrar fotos
+    onProgreso({ fase: 'guardando', actual: total, total })
+    const { error: errorFotos } = await supabase
+      .from('fotos')
+      .insert(subidas.map((ruta) => ({ incidencia_id: incidencia.id, ruta })))
+    if (errorFotos) throw new Error(mensajeDeError(errorFotos, 'No se pudieron registrar las fotos.'))
+
+    return incidencia.id
+  } catch (error) {
+    // Deshacer: borrar fotos subidas y la incidencia (las filas de fotos se borran en cascada).
+    if (subidas.length) await supabase.storage.from(BUCKET).remove(subidas)
+    await supabase.from('incidencias').delete().eq('id', incidencia.id)
+    throw error
+  }
+}
+
+// URL temporal (1 hora) para mostrar una foto del bucket privado.
+export async function obtenerUrlFoto(ruta) {
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(ruta, 3600)
+  if (error) return null
+  return data.signedUrl
+}
+
+function mensajeDeError(error, porDefecto) {
+  const texto = `${error?.message ?? ''}`.toLowerCase()
+  if (texto.includes('fetch') || texto.includes('network') || texto.includes('failed to')) {
+    return 'No hay conexión. Revisa tu internet y vuelve a intentarlo.'
+  }
+  if (texto.includes('jwt') || texto.includes('session')) {
+    return 'Tu sesión terminó. Vuelve a iniciar sesión.'
+  }
+  return porDefecto
+}
